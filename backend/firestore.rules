@@ -1,0 +1,104 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function reqDoc(id) { return get(/databases/$(database)/documents/requests/$(id)).data; }
+    function changed(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function nextStatus() {
+      return {'on_the_way': 'arrived', 'arrived': 'in_progress', 'in_progress': 'completed'};
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && request.resource.data.role in ['customer', 'technician'];
+      allow update: if isOwner(uid) && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    match /technicians/{uid} {
+      allow read: if signedIn();
+      allow create: if isOwner(uid) && userRole() == 'technician'
+        && request.resource.data.ratingAvg == 0
+        && request.resource.data.ratingCount == 0
+        && request.resource.data.completedJobs == 0;
+      allow update: if isOwner(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['ratingAvg', 'ratingCount', 'completedJobs']);
+      allow delete: if false;
+    }
+
+    match /requests/{id} {
+      allow read: if signedIn() && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.get('technicianId', null) == request.auth.uid ||
+        request.auth.uid in resource.data.get('candidateIds', []));
+
+      allow create: if signedIn() && userRole() == 'customer'
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.get('technicianId', null) == null
+        && request.resource.data.get('candidateIds', []).size() == 0;
+
+      allow update: if signedIn() && (
+        // الفني يعرض سعره
+        (request.auth.uid in resource.data.candidateIds
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'offered'
+          && request.resource.data.technicianId == request.auth.uid
+          && changed(['status','technicianId','technicianName','technicianPhone','offeredPrice','offeredAt']))
+        ||
+        // العميل يؤكد العرض
+        (resource.data.customerId == request.auth.uid
+          && resource.data.status == 'offered'
+          && request.resource.data.status == 'on_the_way'
+          && changed(['status','confirmedAt']))
+        ||
+        // العميل يرفض العرض فيرجع الطلب pending
+        (resource.data.customerId == request.auth.uid
+          && resource.data.status == 'offered'
+          && request.resource.data.status == 'pending'
+          && changed(['status','technicianId','technicianName','technicianPhone','offeredPrice','declinedBy']))
+        ||
+        // العميل يلغي الطلب
+        (resource.data.customerId == request.auth.uid
+          && resource.data.status in ['pending','offered','on_the_way']
+          && request.resource.data.status == 'cancelled'
+          && changed(['status','cancelledAt','cancelledBy','cancelReason']))
+        ||
+        // الفني يقدّم الحالة خطوة بخطوة
+        (resource.data.get('technicianId', null) == request.auth.uid
+          && request.resource.data.status == nextStatus().get(resource.data.status, '')
+          && changed(['status','arrivedAt','startedAt','completedAt','finalPrice']))
+      );
+      allow delete: if false;
+    }
+
+    match /requests/{id}/tracking/{doc} {
+      allow read: if signedIn() && (
+        reqDoc(id).customerId == request.auth.uid ||
+        reqDoc(id).get('technicianId', null) == request.auth.uid);
+      allow write: if signedIn()
+        && reqDoc(id).get('technicianId', null) == request.auth.uid
+        && reqDoc(id).status in ['on_the_way', 'arrived', 'in_progress'];
+    }
+
+    match /reviews/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.customerId == request.auth.uid
+        && reqDoc(id).customerId == request.auth.uid
+        && reqDoc(id).status == 'completed'
+        && request.resource.data.technicianId == reqDoc(id).technicianId
+        && request.resource.data.rating is number
+        && request.resource.data.rating >= 1 && request.resource.data.rating <= 5;
+      allow update, delete: if false;
+    }
+  }
+}

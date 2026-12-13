@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "889259594630",
+    "project_id": "salahly-cd823",
+    "storage_bucket": "salahly-cd823.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:889259594630:android:6219e483398e10c1175207",
+        "android_client_info": {
+          "package_name": "com.salahly.salahly"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAMG5q7huux3mSRyj3-Yy-pArwuTynSw6s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
